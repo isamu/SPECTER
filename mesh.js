@@ -4,8 +4,13 @@ function eyeSignal(points, a, b, top, bottom, iris){
   const norm=dx*dx+dy*dy
   if(norm<64)return null
   const relative=(i,j)=>[points[i].x-points[j].x,points[i].y-points[j].y]
-  const [lx,ly]=relative(bottom,top), [ix,iy]=relative(iris,a)
-  return {open:Math.abs(ly*dx-lx*dy)/norm,x:(ix*dx+iy*dy)/norm-.5,y:(iy*dx-ix*dy)/norm}
+  const pairs=iris===468?[[160,144],[top,bottom],[158,153]]:[[385,380],[top,bottom],[387,373]]
+  const openings=pairs.map(([upper,lower])=>{
+    const [lx,ly]=relative(lower,upper)
+    return Math.abs(ly*dx-lx*dy)/norm
+  }).sort((a,b)=>a-b)
+  const [ix,iy]=relative(iris,a)
+  return {open:openings[1],x:(ix*dx+iy*dy)/norm-.5,y:(iy*dx-ix*dy)/norm}
 }
 function features(face,w,h){
   if(face.length<478)return null
@@ -13,12 +18,13 @@ function features(face,w,h){
   const r=eyeSignal(pts,33,133,159,145,468), l=eyeSignal(pts,362,263,386,374,473)
   if(!r||!l)return null
   const dist=(a,b)=>Math.hypot(pts[a].x-pts[b].x,pts[a].y-pts[b].y)
-  const visible=Math.min(l.open,r.open)>.12
+  const valid=e=>e.open>.12 && Math.abs(e.x)<.46 && Math.abs(e.y)<.32
+  const visible=valid(l)&&valid(r)
   const mesh=new Float32Array(956)
   face.forEach(({x,y},i)=>{mesh[i*2]=x;mesh[i*2+1]=y})
   return [(l.open+r.open)/2,dist(13,14)/Math.max(1,dist(61,291)),mesh,
     visible?(l.x+r.x)/2:null,visible?(l.y+r.y)/2:null,l.open,r.open,
-    r.open>.12?r.x:null,r.open>.12?r.y:null,l.open>.12?l.x:null,l.open>.12?l.y:null]
+    valid(r)?r.x:null,valid(r)?r.y:null,valid(l)?l.x:null,valid(l)?l.y:null]
 }
 let detector, edges, contours
 async function prepareMesh(){
@@ -87,16 +93,25 @@ async function analyzeMesh(url,start,duration,frames,progress,settings){
     crop.width=Math.round(area.width);crop.height=Math.round(area.height)
     const ctx=crop.getContext('2d')
     const count=Math.ceil(duration*EYE_HZ)
-    let found=0
+    let found=0,previous=null,missed=0
     for(let i=0;i<count;i++){
       if(!progress(i,count))break
       const t=start+i/EYE_HZ
       if(t!==source.currentTime)await waitFor(source,'seeked',()=>{source.currentTime=t})
       ctx.drawImage(source,area.x,area.y,area.width,area.height,0,0,crop.width,crop.height)
-      const result=selectFace(detector.detect(crop).faceLandmarks,area,w,h)
-      if(!result)continue
+      const result=selectFace(detector.detect(crop).faceLandmarks,area,w,h,previous)
+      if(!result){
+        if(++missed>EYE_HZ*.2)previous=null
+        continue
+      }
       const f=features(result,w,h)
-      if(f){frames[i]=f;found++}
+      if(f){
+        f.cut=!previous||missed>0||!samePosition(previous,result,w,h)
+        frames[i]=f
+        previous=result
+        missed=0
+        found++
+      }
     }
     return '顔を計測したフレーム数 '+found+' / '+count
   }finally{source.removeAttribute('src');source.load()}
@@ -120,7 +135,7 @@ function eyeDetail(c,w,h,video,frame){
     c.fillStyle=half?'#ffb761':'#53eaff';c.font='12px monospace'
     c.fillText((half?'左目 ':'右目 ')+frame[openness].toFixed(3),half*w/2+9,15)
     c.translate(x-cx*scale,y-cy*scale)
-    optics(c,p,vw*scale,vh*scale,frame,half,video.currentTime,true)
+    if($('show').checked)optics(c,p,vw*scale,vh*scale,frame,half,video.currentTime,true)
     c.restore()
   }
 }

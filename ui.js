@@ -70,6 +70,8 @@ function loadFile(f){
   data=null
   eventList(null)
   gaps=[]
+  $('pauses').replaceChildren()
+  start=duration=0
   $('start').value=0
   $('save').disabled=$('run').disabled=true
   $('name').textContent=f.name
@@ -105,6 +107,12 @@ $('focus').onclick=()=>{
   $('focus').textContent=on?'標準に戻す':'目元を拡大'
   draw()
 }
+$('studio').onclick=()=>{
+  const active=document.body.classList.toggle('studio')
+  $('studio').textContent=active?'設定を表示':'表示に集中'
+  $('studio').setAttribute('aria-pressed',String(active))
+  draw()
+}
 $('speed').onchange=()=>v.playbackRate=+$('speed').value
 $('stepPrev').onclick=()=>seek(v.currentTime-1/EYE_HZ)
 $('stepNext').onclick=()=>seek(v.currentTime+1/EYE_HZ)
@@ -130,6 +138,12 @@ $('run').onclick=async()=>{
   const t=+$('start').value, len=+$('length').value
   if(!(t>=0&&t<v.duration&&len>0&&len<=180))return say('動画内の開始秒と180秒以内の長さを指定してください')
   busy=true
+  EYE_HZ=+$('hz').value===50?50:25
+  $('hz').disabled=true
+  $('stepPrev').textContent='◀ '+1000/EYE_HZ+' ms'
+  $('stepNext').textContent=1000/EYE_HZ+' ms ▶'
+  $('progress').hidden=false
+  $('progress').value=0
   for(const id of ['zoom','panX','panY','hearing'])$(id).disabled=true
   $('run').disabled=$('save').disabled=true
   start=t
@@ -156,7 +170,7 @@ $('run').onclick=async()=>{
       say('MediaPipe を読み込み中…')
       try{
         data.status=await analyzeMesh(v.src,start,duration,data.frames,(i,n)=>{
-          if(i%5===0){say('顔解析 '+Math.floor(100*i/n)+'%');draw()}
+          if(i%5===0){$('progress').value=i/n;say('顔解析 '+Math.floor(100*i/n)+'%');draw()}
           return !cancelled
         },framing())
         if(cancelled)data.status='中止 ・ '+data.status
@@ -167,6 +181,8 @@ $('run').onclick=async()=>{
       if(!data.levels.length)data.status+=' ・ 音声なし'
     }
     data.faces=Array.from({length:Math.ceil(duration*EYE_HZ)},(_,i)=>data.frames[i])
+    const valid=data.faces.filter(f=>f?.[3]!=null).length
+    data.coverage=Math.round(100*valid/data.faces.length)
     data.events=blinkEvents(data.frames,Math.ceil(duration*EYE_HZ))
     data.blinkSamples=new Set()
     for(const e of data.events)for(let j=e.begin;j<e.end;j++)data.blinkSamples.add(j)
@@ -177,7 +193,8 @@ $('run').onclick=async()=>{
     thumbnails(start,start+duration)
   }catch(e){say('解析できません。音声付き MP4 を確認してください。'+e.message)}
   finally{
-    busy=false;$('run').disabled=$('zoom').disabled=$('hearing').disabled=false
+    $('hz').disabled=false;$('progress').hidden=true
+    busy=false;draw();$('run').disabled=$('zoom').disabled=$('hearing').disabled=false
     $('panX').disabled=$('panY').disabled=framing().zoom===1
   }
 }
@@ -198,24 +215,32 @@ function refresh(){
 $('limit').oninput=refresh
 function context(canvas){
   const w=canvas.clientWidth,h=canvas.clientHeight,r=devicePixelRatio
-  canvas.width=w*r;canvas.height=h*r
+  const width=Math.round(w*r),height=Math.round(h*r)
+  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
   const c=canvas.getContext('2d')
-  c.scale(r,r)
+  c.setTransform(r,0,0,r,0,0)
+  c.clearRect(0,0,w,h)
   return [c,w,h]
 }
 const left=100
-function draw(){
-  $('clock').textContent=fmt(v.currentTime)
+function draw(timestamp){
+  const time=Number.isFinite(timestamp)?timestamp:v.currentTime
+  $('clock').textContent=fmt(time)
   const [o,ow,oh]=context($('overlay'))
   const meshMode=data?.mesh
 
   const [c,w,h]=context(chart), span=w-left-22
   const x=t=>left+span*t/duration
-  const now=v.currentTime-start
-  const frame=now>=0&&now<duration?data?.frames[Math.round(now*EYE_HZ)]:null
-  drawScope(...context($('scope')),data?.frames,Math.round(now*EYE_HZ))
+  const now=time-start
+  const at=Math.min(Math.ceil(duration*EYE_HZ)-1,Math.round(now*EYE_HZ))
+  const frame=now>=0&&now<duration?data?.frames[at]:null
+  $('coverage').textContent=data?.mesh&&data.coverage!=null?data.coverage+'%':'—'
+  $('density').textContent=data?.mesh?EYE_HZ+' Hz':'—'
+  $('irisState').textContent=!frame?'—':frame[3]==null?'保留':'両眼'
+  $('irisState').style.color=frame?.[3]!=null?'#70f3cf':'#ffbd68'
+  drawScope(...context($('scope')),data?.frames,now>=0&&now<duration?at:-1)
   $('eyes').hidden=!frame
-  $('eyeMsg').textContent=data?.mesh?'この位置に両目のデータなし':'両目の検出待ち'
+  $('eyeMsg').textContent=busy?'解析中…':data?.mesh?'この位置に両目のデータなし':'両目の検出待ち'
   $('eyeMsg').hidden=!!frame
   $('track').textContent=frame?'◉  MESH  /  478':file?'◇  VIDEO':'◇  FACE MESH'
   $('readout').hidden=!data||now<0||now>=duration
@@ -243,12 +268,16 @@ function draw(){
     }
     if(frame && $('show').checked){
       o.translate(-area.x*scale,-area.y*scale)
-      paintMesh(o,v.videoWidth*scale,v.videoHeight*scale,frame,v.currentTime)
+      paintMesh(o,v.videoWidth*scale,v.videoHeight*scale,frame,time)
+      if($('theater').checked){
+        o.translate(area.x*scale,area.y*scale)
+        telemetry(o,fw,fh,frame,now,data.frames)
+      }
     }
     o.restore()
   }
   if(v.controls!==(view.zoom===1))v.controls=view.zoom===1
-  $('position').value=v.duration?v.currentTime/v.duration*1000:0
+  $('position').value=v.duration?time/v.duration*1000:0
   $('play').textContent=v.paused?'▶ 再生':'Ⅱ 停止'
   c.font='12px monospace'
   const ticks=w<600?4:10
@@ -264,7 +293,7 @@ function draw(){
   }
   const faces=data?.faces??[]
 
-  const rows=[
+  const rows=data?.series??[
     ['音量','#5ce5bf',data?.levels,-70,0,' dBFS'],
     ['音高','#71b5ff',data?.pitches,65,400,' Hz'],
     ['目の開き','#bd9bff',faces.map(f=>f?.[0]),0,.7,''],
@@ -272,6 +301,7 @@ function draw(){
     ['虹彩 ↔','#ff87a9',faces.map(f=>f?.[3]),-.35,.35,''],
     ['虹彩 ↕','#ffe073',faces.map(f=>f?.[4]),-.25,.25,'']
   ]
+  if(data?.faces)data.series=rows
   rows.slice(0,meshMode||!data?6:2).forEach(([label,color,values,min,max,unit],j)=>{
     const step=(h-22)/(meshMode||!data?6:2),base=18+(j+1)*step,rate=j<2?50:EYE_HZ
     c.fillStyle='#22303f';c.fillRect(left,base,span,1)
@@ -288,14 +318,14 @@ function draw(){
       if(value==null){connect=false;return}
       const y=base-(step-9)*Math.min(1,Math.max(0,(value-min)/(max-min)))
       const pos=x(i/rate)
-      if(connect)c.lineTo(pos,y)
+      if(connect && !(j>=2&&faces[i]?.cut))c.lineTo(pos,y)
       else {c.moveTo(pos,y);c.fillRect(pos,y,2,2)}
       connect=true
     })
     c.stroke()
   })
   if(!data)return
-  for(const [i,t] of [...marks,v.currentTime].entries()){
+  for(const [i,t] of [...marks,time].entries()){
     if(!(t>=start&&t<=start+duration))continue
     c.fillStyle=i===marks.length?'#fff':'#ff9e76'
     c.fillRect(x(t-start),20,1.5,h-20)
@@ -308,9 +338,9 @@ $('position').oninput=()=>seek(v.duration*+$('position').value/1000)
 $('play').onclick=()=>{if(file){if(v.paused)v.play();else v.pause()}}
 v.onpause=v.onplay=v.onloadeddata=v.onseeked=draw
 let lastFrame=-1, videoCallback
-function followFrame(){
-  const index=Math.round((v.currentTime-start)*EYE_HZ)
-  if((data?.mesh||framing().zoom>1) && index!==lastFrame){lastFrame=index;draw()}
+function followFrame(_,metadata){
+  const index=Math.round((metadata.mediaTime-start)*EYE_HZ)
+  if((data?.mesh||framing().zoom>1) && index!==lastFrame){lastFrame=index;draw(metadata.mediaTime)}
   if(!v.paused&&!v.ended)videoCallback=v.requestVideoFrameCallback(followFrame)
 }
 if(v.requestVideoFrameCallback)v.onplaying=()=>{
@@ -319,11 +349,11 @@ if(v.requestVideoFrameCallback)v.onplaying=()=>{
 }
 window.onresize=draw
 $('save').onclick=()=>{
-  const rows=['seconds,dBFS,pitch_Hz,eye_ratio,mouth_ratio,iris_x,iris_y,left_eye,right_eye,right_x,right_y,left_x,left_y,blink_candidate,quiet_threshold_dBFS,question_end,first_voice,answer_start']
+  const rows=['seconds,dBFS,pitch_Hz,eye_ratio,mouth_ratio,iris_x,iris_y,left_eye,right_eye,right_x,right_y,left_x,left_y,blink_candidate,quiet_threshold_dBFS,question_end,first_voice,answer_start,face_hz,iris_valid,segment_start']
   for(let i=0;i<Math.ceil(duration*50);i++){
     const db=data.levels[i]
-    const f=data.frames[i/2]
-    rows.push([(start+i/50).toFixed(3),db,data.pitches[i],f?.[0],f?.[1],f?.[3],f?.[4],f?.[5],f?.[6],f?.[7],f?.[8],f?.[9],f?.[10],f?Number(data.blinkSamples.has(i/2)):'',$('limit').value,marks[0],marks[1],marks[2]].join(','))
+    const f=data.frames[i*EYE_HZ/50]
+    rows.push([(start+i/50).toFixed(3),db,data.pitches[i],f?.[0],f?.[1],f?.[3],f?.[4],f?.[5],f?.[6],f?.[7],f?.[8],f?.[9],f?.[10],f?Number(data.blinkSamples.has(i*EYE_HZ/50)):'',$('limit').value,marks[0],marks[1],marks[2],data.mesh?EYE_HZ:'',f?Number(f[3]!=null):'',f?Number(f.cut):''].join(','))
   }
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}))
@@ -367,52 +397,4 @@ function thumbnails(a,b){
   source.src=v.src
 }
 
-// Decorative wireframe in the empty player. No measurements are shown here.
-function preview(){
-  const c=$('model').getContext('2d')
-  c.translate(310,260);c.scale(.94,.94)
-  function line(x,y,u,v,color,width=1){
-    c.strokeStyle=color;c.lineWidth=width;c.beginPath()
-    c.moveTo(x,y);c.lineTo(u,v);c.stroke()
-  }
-  for(const sx of [-1,1])for(const sy of [-1,1]){
-    line(sx*235,sy*204,sx*195,sy*204,'#50dbcc',3)
-    line(sx*235,sy*204,sx*235,sy*164,'#50dbcc',3)
-  }
-  for(let i=0;i<120;i++){
-    const a=i*Math.PI/60,b=a+.038
-    const u=Math.cos(a),v=Math.sin(a)
-    line(u*254,v*254,u*(i%5?258:265),v*(i%5?258:265),'#31768b',2)
-    if(i%30<19){
-      c.beginPath();c.arc(0,0,247,a,b);c.strokeStyle=i%30<3?'#ffb761':'#55defc';c.lineWidth=2;c.stroke()
-    }
-  }
-  let prev=[]
-  for(let j=0;j<=30;j++){
-    const row=[]
-    for(let i=-12;i<=12;i++){
-      const a=(i+.38*(j%2))*Math.PI/25,t=j*Math.PI/30
-      const x=Math.sin(a)*Math.sin(t)*170*(1-.17*Math.max(0,-Math.cos(t)))
-      const y=-225*Math.cos(t)
-      const bump=(u,v,w,h)=>Math.exp(-(((Math.abs(x)-u)/w)**2+((y-v)/h)**2))
-      const z=65*bump(0,32,27,65)-34*bump(65,-35,44,30)+21*bump(0,105,62,18)
-      const p=[x+.18*z,y+.48*z+12*Math.cos(a)]
-      row.push(p)
-      const k=i+12
-      for(const q of [row[k-1],prev[k],prev[k+(j%2?1:-1)]]){
-        if(q)line(...p,...q,'rgba(91,243,224,.42)',1.1)
-      }
-      c.fillStyle='#89ffec';c.fillRect(p[0]-1,p[1]-1,2,2)
-    }
-    prev=row
-  }
-  for(const x of [-66,66]){
-    c.beginPath();c.moveTo(x-42,-35);c.quadraticCurveTo(x,-70,x+42,-35)
-    c.quadraticCurveTo(x,-8,x-42,-35);c.fillStyle='#08252e';c.fill();c.strokeStyle='#74fff0';c.lineWidth=2;c.stroke()
-    c.beginPath();c.arc(x,-36,13,0,Math.PI*2);c.stroke()
-    line(x-7,-36,x+7,-36,'#ffbc62',3);line(x,-43,x,-29,'#ffbc62',3)
-  }
-  c.beginPath();c.moveTo(-49,112);c.quadraticCurveTo(0,101,49,112)
-  c.quadraticCurveTo(0,138,-49,112);c.stroke()
-}
 preview()

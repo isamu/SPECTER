@@ -23,3 +23,19 @@ assert.equal(els.focus.textContent,'標準に戻す')
 vm.runInContext('v.currentTime=1;draw()',ctx)
 assert.equal(els.eyes.hidden,true)
 console.log('UI smoke test OK')
+els.theater.checked=true
+els.panX.value=els.panY.value=50
+els.zoom.value=1.5
+vm.runInContext(`
+EYE_HZ=50
+data.frames[1]=mockFrame
+data.coverage=83
+draw(.02)
+`,ctx)
+assert.equal(els.eyes.hidden,false)
+assert.equal(els.clock.textContent,'0.02 s')
+assert.equal(els.coverage.textContent,'83%')
+assert.equal(els.density.textContent,'50 Hz')
+els.studio.onclick()
+assert.equal(els.studio.textContent,'設定を表示')
+console.log('50 Hz frame clock and studio view OK')

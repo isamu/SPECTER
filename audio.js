@@ -19,7 +19,10 @@ function measure(samples) {
         }
         r[k]=2*sum/(norm||1)
         if(k>40 && r[k-1]>r[k-2] && r[k-1]>=r[k] && r[k-1]>=best){
-          pitch=+(16000/(k-1)).toFixed(1)
+          // Parabolic interpolation avoids quantizing the period to whole samples.
+          const curvature=r[k-2]-2*r[k-1]+r[k]
+          const offset=curvature?0.5*(r[k-2]-r[k])/curvature:0
+          pitch=+(16000/(k-1+offset)).toFixed(1)
           best=r[k-1]/.93
         }
       }

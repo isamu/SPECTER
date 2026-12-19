@@ -101,14 +101,30 @@ select{padding:6px}
 .target b{color:#83edff}.target input[type=range]{width:98px}
 #position{flex:1;min-width:110px}
 .screen:after{content:"";position:absolute;inset:8px;pointer-events:none;background:linear-gradient(90deg,#55eaff 24px,transparent 24px) top left/100% 2px no-repeat,linear-gradient(270deg,#55eaff 24px,transparent 24px) bottom right/100% 2px no-repeat}
+#model{width:min(96%,650px);max-height:41vh;filter:drop-shadow(0 0 22px #0bbade32)}
+#quality{position:absolute;bottom:55px;right:14px;display:flex;gap:14px;z-index:2;pointer-events:none;background:linear-gradient(115deg,#051624db,#09151fee);border-bottom:1px solid #438b9d;padding:8px 15px;clip-path:polygon(10px 0,100% 0,100% 100%,0 100%,0 10px)}
+#quality span{display:grid;gap:2px;color:#9db8cf;font-size:10px;letter-spacing:1px}
+#quality output{font:600 15px monospace;color:#8beeff}
+#progress{width:100%;height:4px;accent-color:#6df5ff;margin-bottom:6px}
+#empty h2{letter-spacing:3px;font-weight:500}
+#empty{font-size:12px;line-height:2}
+#readout{font-size:12px;bottom:55px}
+@media(max-width:620px){#quality{bottom:44px;padding:5px;gap:7px}#quality span:first-child{display:none}#readout{bottom:44px;font-size:10px}#model{max-height:165px}}
+#studio{font:12px system-ui;letter-spacing:1px}
+.studio main>.bar:first-child,.studio .target,.studio .options,.studio .system,.studio .lower,.studio main>p,.studio #strip{display:none}
+.studio .options:has(#stop:not([hidden])){display:flex}
+.studio main{width:98%;margin-top:9px}
+@media(min-width:961px){.studio .screen{min-height:calc(100dvh - 134px)}}
+@media(max-width:620px){header{font-size:0;gap:5px}#studio{margin-left:auto}}
 </style>
-<header><strong><b>◈</b> SPECTER</strong>  /　OCULAR ANALYSIS　 02　<small>●　LOCAL VIDEO</small></header>
+<header><strong><b>◈</b> SPECTER</strong>  /　OCULAR ANALYSIS　 03　<small>●　LOCAL VIDEO</small><button id="studio" aria-pressed="false">表示に集中</button></header>
 <main>
 <div class="bar"><button id="pick">＋ 動画を選択</button><input hidden id="file" type="file" accept="video/*">
 <span id="name">MP4 / MOV ・ 最大 2 GB</span><button id="demo">音声デモ</button></div>
 <div class="bar options"><label>開始秒 <input id="start" type="number" min="0" step="0.1" value="0"></label>
 <label>長さ <input id="length" type="number" min="1" max="180" value="60"> 秒</label>
 <label><input type="checkbox" checked id="face"> 顔メッシュ・虹彩を解析</label>
+<label>解析密度 <select id="hz"><option value="25">標準 25 Hz</option><option value="50">詳細 50 Hz</option></select></label>
 <button id="run" class="primary" disabled>▶ 解析開始</button>
 <button id="stop" hidden>顔解析を中止</button></div>
 <div class="target"><b>対象範囲</b>
@@ -117,10 +133,12 @@ select{padding:6px}
 <label>上下 <input type="range" id="panY" value="50"></label>
 <button id="hearing">公聴会プリセット</button>
 <label><input id="theater" type="checkbox" checked> シネマ表示</label></div>
+<progress id="progress" hidden max="1" value="0"></progress>
 <section>
 <div class="screen" id="drop">
-<div id="empty"><canvas id="model" width="620" height="520"></canvas><h2>動画をドロップ</h2>またはクリックしてファイルを選択</div>
+<div id="empty"><canvas id="model" width="720" height="416"></canvas><h2>動画をドロップ</h2>またはクリックしてファイルを選択</div>
 <div class="hud"><span id="track">◇　FACE MESH</span><output id="clock">0.00 s</output></div>
+<div id="quality"><span>解析密度 <output id="density">—</output></span><span title="全解析予定時点のうち左右の虹彩座標を取得できた割合">両眼取得率 <output id="coverage">—</output></span><span>現在 <output id="irisState">—</output></span></div>
 <div id="readout" hidden></div>
 <video hidden controls playsinline></video><canvas id="overlay"></canvas>
 </div>
@@ -170,7 +188,10 @@ function measure(samples) {
         }
         r[k]=2*sum/(norm||1)
         if(k>40 && r[k-1]>r[k-2] && r[k-1]>=r[k] && r[k-1]>=best){
-          pitch=+(16000/(k-1)).toFixed(1)
+          // Parabolic interpolation avoids quantizing the period to whole samples.
+          const curvature=r[k-2]-2*r[k-1]+r[k]
+          const offset=curvature?0.5*(r[k-2]-r[k])/curvature:0
+          pitch=+(16000/(k-1+offset)).toFixed(1)
           best=r[k-1]/.93
         }
       }
@@ -191,29 +212,37 @@ function quiet(levels,limit){
 }
 if(typeof module!=='undefined')module.exports={measure,quiet}
 </script><script>'use strict'
-const EYE_HZ=25
+let EYE_HZ=25
 // Require a continuous opening → closure → reopening, with both eyes visible.
-function blinkEvents(frames,count){
+function blinkEvents(frames,count,hz=EYE_HZ){
   const events=[]
-  const sorted=Object.values(frames).map(f=>f[0]).sort((a,b)=>a-b)
-  if(sorted.length<10)return events
-  const reference=sorted[Math.floor(sorted.length*.75)]
-  if(reference<.13)return events
-  let ready=false, begin=-1, low=-1
-  for(let i=0;i<count;i++){
-    const f=frames[i]
-    if(!f){ready=false;begin=-1;continue}
-    const open=Math.min(f[5],f[6])>reference*.72
-    const shut=Math.max(f[5],f[6])<reference*.52
-    if(begin<0 && ready && shut){begin=low=i;ready=false}
-    if(begin>=0){
-      if(f[0]<frames[low][0])low=i
-      if(open || i-begin>12){
-        if(open && i-begin>=2 && i-begin<=12)events.push({begin,low,end:i})
-        begin=-1
+  // Separate each uninterrupted shot and estimate each eye's typical opening.
+  for(let from=0;from<count;){
+    if(!frames[from]){from++;continue}
+    let to=from+1
+    while(to<count && frames[to] && !frames[to].cut)to++
+    const ref=[5,6].map(k=>{
+      const samples=Array.from({length:to-from},(_,j)=>frames[from+j][k]).sort((a,b)=>a-b)
+      return samples[Math.floor(samples.length*.75)]
+    })
+    if(to-from>=.4*hz && Math.min(...ref)>.105){
+      let ready=false,begin=-1,low=-1
+      for(let i=from;i<to;i++){
+        const f=frames[i], l=f[5]/ref[0],r=f[6]/ref[1]
+        const open=Math.min(l,r)>.72,shut=Math.max(l,r)<.52
+        if(begin<0 && ready && shut){begin=low=i;ready=false}
+        if(begin>=0){
+          if(f[0]<frames[low][0])low=i
+          const elapsed=(i-begin)/hz
+          if(open||elapsed>.48){
+            if(open && elapsed>=.08 && elapsed<=.48)events.push({begin,low,end:i})
+            begin=-1
+          }
+        }
+        if(open)ready=true
       }
     }
-    if(open)ready=true
+    from=to
   }
   return events
 }
@@ -246,11 +275,13 @@ function drawScope(c,w,h,frames,index){
     }
     c.save();c.beginPath();c.arc(0,0,r,0,2*Math.PI);c.clip()
     let last
-    for(let i=index-EYE_HZ*2;i<=index;i++){
+    let first=index
+    while(first>index-EYE_HZ*2 && frames?.[first] && !frames[first].cut)first--
+    for(let i=first;i<=index;i++){
       const f=frames?.[i]
       if(f?.[k]==null){last=null;continue}
       const x=f[k]*r/.35,y=f[k+1]*r/.35
-      c.globalAlpha=1-(index-i)/52
+      c.globalAlpha=1-(index-i)/(EYE_HZ*2+2)
       if(last)line(...last,x,y)
       last=[x,y]
       if(i===index){
@@ -266,7 +297,7 @@ function eventList(events){
   $('blinkCount').textContent=events?events.length:'—'
   for(const e of events||[]){
     const button=document.createElement('button')
-    button.textContent=fmt(start+e.low/EYE_HZ)+' · '+(e.end-e.begin)*40+' ms'
+    button.textContent=fmt(start+e.low/EYE_HZ)+' · '+(e.end-e.begin)*1000/EYE_HZ+' ms'
     button.onclick=()=>seek(start+e.low/EYE_HZ)
     $('blinkList').append(button)
   }
@@ -313,30 +344,42 @@ function region(w,h,zoom,x,y){
   const height=h/zoom,width=zoom>1?Math.min(w/zoom,height):w
   return {x:(w-width)*x,y:(h-height)*y,width,height}
 }
-function selectFace(faces,area,w,h){
+function displacement(a,b,w,h){
+  const span=f=>Math.max(1,Math.hypot((f[454].x-f[234].x)*w,(f[454].y-f[234].y)*h))
+  const dist=Math.hypot((a[1].x-b[1].x)*w,(a[1].y-b[1].y)*h)
+  return dist/span(a)+Math.abs(Math.log(span(a)/span(b)))
+}
+function samePosition(a,b,w,h){return displacement(a,b,w,h)<.65}
+function selectFace(faces,area,w,h,prior=null){
   let winner=null,score=Infinity
   for(const face of faces){
     if(face.length<478)continue
     const center=face[1]
     const d=Math.hypot(center.x-.5,center.y-.5)
     const width=Math.abs(face[454].x-face[234].x)
-    const rank=d-.2*width
+    const mapped=face.map(p=>({x:(area.x+p.x*area.width)/w,y:(area.y+p.y*area.height)/h}))
+    const rank=d-.2*width+(prior?Math.min(1,displacement(prior,mapped,w,h))*.85:0)
     if(rank<score){
       score=rank
-      winner=face.map(p=>({x:(area.x+p.x*area.width)/w,y:(area.y+p.y*area.height)/h}))
+      winner=mapped
     }
   }
   return winner
 }
-if(typeof module!=='undefined')module.exports={region,selectFace}
+if(typeof module!=='undefined')module.exports={region,selectFace,samePosition}
 </script><script>// Coordinates in image pixels, projected onto the eye corner axis and its normal.
 function eyeSignal(points, a, b, top, bottom, iris){
   const dx=points[b].x-points[a].x, dy=points[b].y-points[a].y
   const norm=dx*dx+dy*dy
   if(norm<64)return null
   const relative=(i,j)=>[points[i].x-points[j].x,points[i].y-points[j].y]
-  const [lx,ly]=relative(bottom,top), [ix,iy]=relative(iris,a)
-  return {open:Math.abs(ly*dx-lx*dy)/norm,x:(ix*dx+iy*dy)/norm-.5,y:(iy*dx-ix*dy)/norm}
+  const pairs=iris===468?[[160,144],[top,bottom],[158,153]]:[[385,380],[top,bottom],[387,373]]
+  const openings=pairs.map(([upper,lower])=>{
+    const [lx,ly]=relative(lower,upper)
+    return Math.abs(ly*dx-lx*dy)/norm
+  }).sort((a,b)=>a-b)
+  const [ix,iy]=relative(iris,a)
+  return {open:openings[1],x:(ix*dx+iy*dy)/norm-.5,y:(iy*dx-ix*dy)/norm}
 }
 function features(face,w,h){
   if(face.length<478)return null
@@ -344,12 +387,13 @@ function features(face,w,h){
   const r=eyeSignal(pts,33,133,159,145,468), l=eyeSignal(pts,362,263,386,374,473)
   if(!r||!l)return null
   const dist=(a,b)=>Math.hypot(pts[a].x-pts[b].x,pts[a].y-pts[b].y)
-  const visible=Math.min(l.open,r.open)>.12
+  const valid=e=>e.open>.12 && Math.abs(e.x)<.46 && Math.abs(e.y)<.32
+  const visible=valid(l)&&valid(r)
   const mesh=new Float32Array(956)
   face.forEach(({x,y},i)=>{mesh[i*2]=x;mesh[i*2+1]=y})
   return [(l.open+r.open)/2,dist(13,14)/Math.max(1,dist(61,291)),mesh,
     visible?(l.x+r.x)/2:null,visible?(l.y+r.y)/2:null,l.open,r.open,
-    r.open>.12?r.x:null,r.open>.12?r.y:null,l.open>.12?l.x:null,l.open>.12?l.y:null]
+    valid(r)?r.x:null,valid(r)?r.y:null,valid(l)?l.x:null,valid(l)?l.y:null]
 }
 let detector, edges, contours
 async function prepareMesh(){
@@ -418,16 +462,25 @@ async function analyzeMesh(url,start,duration,frames,progress,settings){
     crop.width=Math.round(area.width);crop.height=Math.round(area.height)
     const ctx=crop.getContext('2d')
     const count=Math.ceil(duration*EYE_HZ)
-    let found=0
+    let found=0,previous=null,missed=0
     for(let i=0;i<count;i++){
       if(!progress(i,count))break
       const t=start+i/EYE_HZ
       if(t!==source.currentTime)await waitFor(source,'seeked',()=>{source.currentTime=t})
       ctx.drawImage(source,area.x,area.y,area.width,area.height,0,0,crop.width,crop.height)
-      const result=selectFace(detector.detect(crop).faceLandmarks,area,w,h)
-      if(!result)continue
+      const result=selectFace(detector.detect(crop).faceLandmarks,area,w,h,previous)
+      if(!result){
+        if(++missed>EYE_HZ*.2)previous=null
+        continue
+      }
       const f=features(result,w,h)
-      if(f){frames[i]=f;found++}
+      if(f){
+        f.cut=!previous||missed>0||!samePosition(previous,result,w,h)
+        frames[i]=f
+        previous=result
+        missed=0
+        found++
+      }
     }
     return '顔を計測したフレーム数 '+found+' / '+count
   }finally{source.removeAttribute('src');source.load()}
@@ -451,8 +504,94 @@ function eyeDetail(c,w,h,video,frame){
     c.fillStyle=half?'#ffb761':'#53eaff';c.font='12px monospace'
     c.fillText((half?'左目 ':'右目 ')+frame[openness].toFixed(3),half*w/2+9,15)
     c.translate(x-cx*scale,y-cy*scale)
-    optics(c,p,vw*scale,vh*scale,frame,half,video.currentTime,true)
+    if($('show').checked)optics(c,p,vw*scale,vh*scale,frame,half,video.currentTime,true)
     c.restore()
+  }
+}
+</script><script>'use strict'
+// A vector illustration for the idle screen, independent of tracking data.
+function preview(){
+  const c=$('model').getContext('2d')
+  const tau=Math.PI*2
+  c.translate(360,208)
+  function ring(r,a,b,tone,width){
+    c.beginPath();c.arc(0,0,r,a,b);c.lineWidth=width;c.strokeStyle=tone;c.stroke()
+  }
+  const segment=(x,y,u,v,color,width=1)=>{
+    c.strokeStyle=color;c.lineWidth=width;c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke()
+  }
+  for(const dir of [-1,1]){
+    for(let i=0;i<3;i++)segment(194*dir,dir*i*6,310*dir,dir*i*6,'#2d7185')
+    for(let i=0;i<11;i++)segment((232+i*6)*dir,24,(230+i*6)*dir,30,i<3?'#ffab55':'#27788e',2)
+    segment(192*dir,-70,258*dir,-136,'#418f9d')
+    segment(258*dir,-136,323*dir,-136,'#418f9d')
+    c.fillStyle='#e2ffff';c.fillRect(321*dir,-138,4,4)
+  }
+  for(let n=0;n<4;n++){
+    const a=n*tau/4
+    ring(181,a+.09,a+1.48,'#1b495e',1)
+    ring(168,a+.07,a+.35,n%2?'#ffb461':'#68eeff',5)
+    ring(168,a+.39,a+1.47,'#27536d',2)
+  }
+  for(let i=0;i<180;i++){
+    c.rotate(tau/180)
+    segment(174,0,i%5?177:185,0,i%5?'#226379':'#86eeff',1)
+  }
+  const iris=c.createRadialGradient(0,0,29,0,0,108)
+  iris.addColorStop(0,'#051424');iris.addColorStop(.13,'#30deeb')
+  iris.addColorStop(.52,'#087187');iris.addColorStop(1,'#04101e')
+  c.fillStyle=iris;c.beginPath();c.arc(0,0,109,0,tau);c.fill()
+  for(let i=0;i<320;i++){
+    c.rotate(tau/320)
+    segment(36+8*Math.sin(i*7),0,76+26*Math.cos(i*1.2),Math.sin(i)*6,i%4?'#9afaff60':'#003955',1.4)
+  }
+  ring(34,0,tau,'#b9ffff',2)
+  ring(110,0,tau,'#43e4f1',2)
+  for(let i=0;i<12;i++)ring(117,i*tau/12,i*tau/12+.42,i%3?'#228296':'#ffd393',3)
+  for(const sign of [-1,1]){
+    let prev
+    for(let j=0;j<=42;j++){
+      const x=(j-21)*12
+      const y=sign*127*Math.cos(x*Math.PI/504)
+      const next=[x,y],top=[x*.79,y*1.2]
+      if(prev){
+        segment(...prev[0],x,y,'#a7fbff',2)
+        segment(...prev[0],...top,'#399fb6')
+        segment(...prev[1],...top,'#399fb6')
+      }
+      segment(...next,...top,'#368fa5')
+      c.fillStyle='#cfffff';c.fillRect(x-1.5,y-1.5,3,3)
+      prev=[next,top]
+    }
+  }
+  c.fillStyle='#ecffff';c.fillRect(-2,-2,4,4)
+}
+function telemetry(c,w,h,f,now,frames){
+  const p=f[2]
+  for(const side of [0,1]){
+    const id=side?473:468,color=side?'#ffbd68':'#58eaff'
+    const x=p[id*2]*w,y=p[id*2+1]*h
+    const anchor=side?w-12:12,dir=side?-1:1
+    const dx=anchor+dir*104,dy=Math.max(42,y-64)
+    if((x-dx)*dir<48 || y<86)continue
+    c.save()
+    c.strokeStyle=color+'c9';c.lineWidth=1
+    c.beginPath();c.moveTo(anchor,dy);c.lineTo(dx,dy);c.lineTo(x-dir*22,y-12);c.stroke()
+    c.textAlign=side?'right':'left';c.font='bold 11px monospace';c.fillStyle=color
+    c.shadowColor='#000';c.shadowBlur=4
+    c.fillText((side?'L':'R')+'  /  '+f[side?5:6].toFixed(3),anchor,dy-6)
+    c.shadowBlur=0
+    const end=Math.round(now*EYE_HZ)
+    c.beginPath()
+    for(let j=0;j<EYE_HZ;j++){
+      const sample=frames[end-j]
+      if(!sample)break
+      const xx=dx-dir*100*j/EYE_HZ, yy=dy+25-48*sample[side?5:6]
+      if(!j)c.moveTo(xx,yy)
+      else c.lineTo(xx,yy)
+      if(sample.cut)break
+    }
+    c.stroke();c.restore()
   }
 }
 </script><script>'use strict'
@@ -527,6 +666,8 @@ function loadFile(f){
   data=null
   eventList(null)
   gaps=[]
+  $('pauses').replaceChildren()
+  start=duration=0
   $('start').value=0
   $('save').disabled=$('run').disabled=true
   $('name').textContent=f.name
@@ -562,6 +703,12 @@ $('focus').onclick=()=>{
   $('focus').textContent=on?'標準に戻す':'目元を拡大'
   draw()
 }
+$('studio').onclick=()=>{
+  const active=document.body.classList.toggle('studio')
+  $('studio').textContent=active?'設定を表示':'表示に集中'
+  $('studio').setAttribute('aria-pressed',String(active))
+  draw()
+}
 $('speed').onchange=()=>v.playbackRate=+$('speed').value
 $('stepPrev').onclick=()=>seek(v.currentTime-1/EYE_HZ)
 $('stepNext').onclick=()=>seek(v.currentTime+1/EYE_HZ)
@@ -587,6 +734,12 @@ $('run').onclick=async()=>{
   const t=+$('start').value, len=+$('length').value
   if(!(t>=0&&t<v.duration&&len>0&&len<=180))return say('動画内の開始秒と180秒以内の長さを指定してください')
   busy=true
+  EYE_HZ=+$('hz').value===50?50:25
+  $('hz').disabled=true
+  $('stepPrev').textContent='◀ '+1000/EYE_HZ+' ms'
+  $('stepNext').textContent=1000/EYE_HZ+' ms ▶'
+  $('progress').hidden=false
+  $('progress').value=0
   for(const id of ['zoom','panX','panY','hearing'])$(id).disabled=true
   $('run').disabled=$('save').disabled=true
   start=t
@@ -613,7 +766,7 @@ $('run').onclick=async()=>{
       say('MediaPipe を読み込み中…')
       try{
         data.status=await analyzeMesh(v.src,start,duration,data.frames,(i,n)=>{
-          if(i%5===0){say('顔解析 '+Math.floor(100*i/n)+'%');draw()}
+          if(i%5===0){$('progress').value=i/n;say('顔解析 '+Math.floor(100*i/n)+'%');draw()}
           return !cancelled
         },framing())
         if(cancelled)data.status='中止 ・ '+data.status
@@ -624,6 +777,8 @@ $('run').onclick=async()=>{
       if(!data.levels.length)data.status+=' ・ 音声なし'
     }
     data.faces=Array.from({length:Math.ceil(duration*EYE_HZ)},(_,i)=>data.frames[i])
+    const valid=data.faces.filter(f=>f?.[3]!=null).length
+    data.coverage=Math.round(100*valid/data.faces.length)
     data.events=blinkEvents(data.frames,Math.ceil(duration*EYE_HZ))
     data.blinkSamples=new Set()
     for(const e of data.events)for(let j=e.begin;j<e.end;j++)data.blinkSamples.add(j)
@@ -634,7 +789,8 @@ $('run').onclick=async()=>{
     thumbnails(start,start+duration)
   }catch(e){say('解析できません。音声付き MP4 を確認してください。'+e.message)}
   finally{
-    busy=false;$('run').disabled=$('zoom').disabled=$('hearing').disabled=false
+    $('hz').disabled=false;$('progress').hidden=true
+    busy=false;draw();$('run').disabled=$('zoom').disabled=$('hearing').disabled=false
     $('panX').disabled=$('panY').disabled=framing().zoom===1
   }
 }
@@ -655,24 +811,32 @@ function refresh(){
 $('limit').oninput=refresh
 function context(canvas){
   const w=canvas.clientWidth,h=canvas.clientHeight,r=devicePixelRatio
-  canvas.width=w*r;canvas.height=h*r
+  const width=Math.round(w*r),height=Math.round(h*r)
+  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
   const c=canvas.getContext('2d')
-  c.scale(r,r)
+  c.setTransform(r,0,0,r,0,0)
+  c.clearRect(0,0,w,h)
   return [c,w,h]
 }
 const left=100
-function draw(){
-  $('clock').textContent=fmt(v.currentTime)
+function draw(timestamp){
+  const time=Number.isFinite(timestamp)?timestamp:v.currentTime
+  $('clock').textContent=fmt(time)
   const [o,ow,oh]=context($('overlay'))
   const meshMode=data?.mesh
 
   const [c,w,h]=context(chart), span=w-left-22
   const x=t=>left+span*t/duration
-  const now=v.currentTime-start
-  const frame=now>=0&&now<duration?data?.frames[Math.round(now*EYE_HZ)]:null
-  drawScope(...context($('scope')),data?.frames,Math.round(now*EYE_HZ))
+  const now=time-start
+  const at=Math.min(Math.ceil(duration*EYE_HZ)-1,Math.round(now*EYE_HZ))
+  const frame=now>=0&&now<duration?data?.frames[at]:null
+  $('coverage').textContent=data?.mesh&&data.coverage!=null?data.coverage+'%':'—'
+  $('density').textContent=data?.mesh?EYE_HZ+' Hz':'—'
+  $('irisState').textContent=!frame?'—':frame[3]==null?'保留':'両眼'
+  $('irisState').style.color=frame?.[3]!=null?'#70f3cf':'#ffbd68'
+  drawScope(...context($('scope')),data?.frames,now>=0&&now<duration?at:-1)
   $('eyes').hidden=!frame
-  $('eyeMsg').textContent=data?.mesh?'この位置に両目のデータなし':'両目の検出待ち'
+  $('eyeMsg').textContent=busy?'解析中…':data?.mesh?'この位置に両目のデータなし':'両目の検出待ち'
   $('eyeMsg').hidden=!!frame
   $('track').textContent=frame?'◉  MESH  /  478':file?'◇  VIDEO':'◇  FACE MESH'
   $('readout').hidden=!data||now<0||now>=duration
@@ -700,12 +864,16 @@ function draw(){
     }
     if(frame && $('show').checked){
       o.translate(-area.x*scale,-area.y*scale)
-      paintMesh(o,v.videoWidth*scale,v.videoHeight*scale,frame,v.currentTime)
+      paintMesh(o,v.videoWidth*scale,v.videoHeight*scale,frame,time)
+      if($('theater').checked){
+        o.translate(area.x*scale,area.y*scale)
+        telemetry(o,fw,fh,frame,now,data.frames)
+      }
     }
     o.restore()
   }
   if(v.controls!==(view.zoom===1))v.controls=view.zoom===1
-  $('position').value=v.duration?v.currentTime/v.duration*1000:0
+  $('position').value=v.duration?time/v.duration*1000:0
   $('play').textContent=v.paused?'▶ 再生':'Ⅱ 停止'
   c.font='12px monospace'
   const ticks=w<600?4:10
@@ -721,7 +889,7 @@ function draw(){
   }
   const faces=data?.faces??[]
 
-  const rows=[
+  const rows=data?.series??[
     ['音量','#5ce5bf',data?.levels,-70,0,' dBFS'],
     ['音高','#71b5ff',data?.pitches,65,400,' Hz'],
     ['目の開き','#bd9bff',faces.map(f=>f?.[0]),0,.7,''],
@@ -729,6 +897,7 @@ function draw(){
     ['虹彩 ↔','#ff87a9',faces.map(f=>f?.[3]),-.35,.35,''],
     ['虹彩 ↕','#ffe073',faces.map(f=>f?.[4]),-.25,.25,'']
   ]
+  if(data?.faces)data.series=rows
   rows.slice(0,meshMode||!data?6:2).forEach(([label,color,values,min,max,unit],j)=>{
     const step=(h-22)/(meshMode||!data?6:2),base=18+(j+1)*step,rate=j<2?50:EYE_HZ
     c.fillStyle='#22303f';c.fillRect(left,base,span,1)
@@ -745,14 +914,14 @@ function draw(){
       if(value==null){connect=false;return}
       const y=base-(step-9)*Math.min(1,Math.max(0,(value-min)/(max-min)))
       const pos=x(i/rate)
-      if(connect)c.lineTo(pos,y)
+      if(connect && !(j>=2&&faces[i]?.cut))c.lineTo(pos,y)
       else {c.moveTo(pos,y);c.fillRect(pos,y,2,2)}
       connect=true
     })
     c.stroke()
   })
   if(!data)return
-  for(const [i,t] of [...marks,v.currentTime].entries()){
+  for(const [i,t] of [...marks,time].entries()){
     if(!(t>=start&&t<=start+duration))continue
     c.fillStyle=i===marks.length?'#fff':'#ff9e76'
     c.fillRect(x(t-start),20,1.5,h-20)
@@ -765,9 +934,9 @@ $('position').oninput=()=>seek(v.duration*+$('position').value/1000)
 $('play').onclick=()=>{if(file){if(v.paused)v.play();else v.pause()}}
 v.onpause=v.onplay=v.onloadeddata=v.onseeked=draw
 let lastFrame=-1, videoCallback
-function followFrame(){
-  const index=Math.round((v.currentTime-start)*EYE_HZ)
-  if((data?.mesh||framing().zoom>1) && index!==lastFrame){lastFrame=index;draw()}
+function followFrame(_,metadata){
+  const index=Math.round((metadata.mediaTime-start)*EYE_HZ)
+  if((data?.mesh||framing().zoom>1) && index!==lastFrame){lastFrame=index;draw(metadata.mediaTime)}
   if(!v.paused&&!v.ended)videoCallback=v.requestVideoFrameCallback(followFrame)
 }
 if(v.requestVideoFrameCallback)v.onplaying=()=>{
@@ -776,11 +945,11 @@ if(v.requestVideoFrameCallback)v.onplaying=()=>{
 }
 window.onresize=draw
 $('save').onclick=()=>{
-  const rows=['seconds,dBFS,pitch_Hz,eye_ratio,mouth_ratio,iris_x,iris_y,left_eye,right_eye,right_x,right_y,left_x,left_y,blink_candidate,quiet_threshold_dBFS,question_end,first_voice,answer_start']
+  const rows=['seconds,dBFS,pitch_Hz,eye_ratio,mouth_ratio,iris_x,iris_y,left_eye,right_eye,right_x,right_y,left_x,left_y,blink_candidate,quiet_threshold_dBFS,question_end,first_voice,answer_start,face_hz,iris_valid,segment_start']
   for(let i=0;i<Math.ceil(duration*50);i++){
     const db=data.levels[i]
-    const f=data.frames[i/2]
-    rows.push([(start+i/50).toFixed(3),db,data.pitches[i],f?.[0],f?.[1],f?.[3],f?.[4],f?.[5],f?.[6],f?.[7],f?.[8],f?.[9],f?.[10],f?Number(data.blinkSamples.has(i/2)):'',$('limit').value,marks[0],marks[1],marks[2]].join(','))
+    const f=data.frames[i*EYE_HZ/50]
+    rows.push([(start+i/50).toFixed(3),db,data.pitches[i],f?.[0],f?.[1],f?.[3],f?.[4],f?.[5],f?.[6],f?.[7],f?.[8],f?.[9],f?.[10],f?Number(data.blinkSamples.has(i*EYE_HZ/50)):'',$('limit').value,marks[0],marks[1],marks[2],data.mesh?EYE_HZ:'',f?Number(f[3]!=null):'',f?Number(f.cut):''].join(','))
   }
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}))
@@ -824,54 +993,6 @@ function thumbnails(a,b){
   source.src=v.src
 }
 
-// Decorative wireframe in the empty player. No measurements are shown here.
-function preview(){
-  const c=$('model').getContext('2d')
-  c.translate(310,260);c.scale(.94,.94)
-  function line(x,y,u,v,color,width=1){
-    c.strokeStyle=color;c.lineWidth=width;c.beginPath()
-    c.moveTo(x,y);c.lineTo(u,v);c.stroke()
-  }
-  for(const sx of [-1,1])for(const sy of [-1,1]){
-    line(sx*235,sy*204,sx*195,sy*204,'#50dbcc',3)
-    line(sx*235,sy*204,sx*235,sy*164,'#50dbcc',3)
-  }
-  for(let i=0;i<120;i++){
-    const a=i*Math.PI/60,b=a+.038
-    const u=Math.cos(a),v=Math.sin(a)
-    line(u*254,v*254,u*(i%5?258:265),v*(i%5?258:265),'#31768b',2)
-    if(i%30<19){
-      c.beginPath();c.arc(0,0,247,a,b);c.strokeStyle=i%30<3?'#ffb761':'#55defc';c.lineWidth=2;c.stroke()
-    }
-  }
-  let prev=[]
-  for(let j=0;j<=30;j++){
-    const row=[]
-    for(let i=-12;i<=12;i++){
-      const a=(i+.38*(j%2))*Math.PI/25,t=j*Math.PI/30
-      const x=Math.sin(a)*Math.sin(t)*170*(1-.17*Math.max(0,-Math.cos(t)))
-      const y=-225*Math.cos(t)
-      const bump=(u,v,w,h)=>Math.exp(-(((Math.abs(x)-u)/w)**2+((y-v)/h)**2))
-      const z=65*bump(0,32,27,65)-34*bump(65,-35,44,30)+21*bump(0,105,62,18)
-      const p=[x+.18*z,y+.48*z+12*Math.cos(a)]
-      row.push(p)
-      const k=i+12
-      for(const q of [row[k-1],prev[k],prev[k+(j%2?1:-1)]]){
-        if(q)line(...p,...q,'rgba(91,243,224,.42)',1.1)
-      }
-      c.fillStyle='#89ffec';c.fillRect(p[0]-1,p[1]-1,2,2)
-    }
-    prev=row
-  }
-  for(const x of [-66,66]){
-    c.beginPath();c.moveTo(x-42,-35);c.quadraticCurveTo(x,-70,x+42,-35)
-    c.quadraticCurveTo(x,-8,x-42,-35);c.fillStyle='#08252e';c.fill();c.strokeStyle='#74fff0';c.lineWidth=2;c.stroke()
-    c.beginPath();c.arc(x,-36,13,0,Math.PI*2);c.stroke()
-    line(x-7,-36,x+7,-36,'#ffbc62',3);line(x,-43,x,-29,'#ffbc62',3)
-  }
-  c.beginPath();c.moveTo(-49,112);c.quadraticCurveTo(0,101,49,112)
-  c.quadraticCurveTo(0,138,-49,112);c.stroke()
-}
 preview()
 </script></html>
 

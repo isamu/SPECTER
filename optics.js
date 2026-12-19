@@ -40,19 +40,26 @@ function region(w,h,zoom,x,y){
   const height=h/zoom,width=zoom>1?Math.min(w/zoom,height):w
   return {x:(w-width)*x,y:(h-height)*y,width,height}
 }
-function selectFace(faces,area,w,h){
+function displacement(a,b,w,h){
+  const span=f=>Math.max(1,Math.hypot((f[454].x-f[234].x)*w,(f[454].y-f[234].y)*h))
+  const dist=Math.hypot((a[1].x-b[1].x)*w,(a[1].y-b[1].y)*h)
+  return dist/span(a)+Math.abs(Math.log(span(a)/span(b)))
+}
+function samePosition(a,b,w,h){return displacement(a,b,w,h)<.65}
+function selectFace(faces,area,w,h,prior=null){
   let winner=null,score=Infinity
   for(const face of faces){
     if(face.length<478)continue
     const center=face[1]
     const d=Math.hypot(center.x-.5,center.y-.5)
     const width=Math.abs(face[454].x-face[234].x)
-    const rank=d-.2*width
+    const mapped=face.map(p=>({x:(area.x+p.x*area.width)/w,y:(area.y+p.y*area.height)/h}))
+    const rank=d-.2*width+(prior?Math.min(1,displacement(prior,mapped,w,h))*.85:0)
     if(rank<score){
       score=rank
-      winner=face.map(p=>({x:(area.x+p.x*area.width)/w,y:(area.y+p.y*area.height)/h}))
+      winner=mapped
     }
   }
   return winner
 }
-if(typeof module!=='undefined')module.exports={region,selectFace}
+if(typeof module!=='undefined')module.exports={region,selectFace,samePosition}
