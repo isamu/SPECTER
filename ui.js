@@ -38,10 +38,34 @@ $('file').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''}
 window.ondragover=e=>{e.preventDefault();$('drop').classList.add('over')}
 window.ondragleave=()=>$('drop').classList.remove('over')
 window.ondrop=e=>{e.preventDefault();window.ondragleave();loadFile(e.dataTransfer.files[0])}
+function framing(){
+  return {zoom:+$('zoom').value||1,x:+$('panX').value/100,y:+$('panY').value/100}
+}
+function refreshFraming(){
+  const view=framing()
+  const cropped=view.zoom>1
+  $('panX').disabled=$('panY').disabled=!cropped
+  if(data?.mesh)data=null
+  if(!data){gaps=[];eventList(null);$('save').disabled=true;$('pauses').replaceChildren()}
+  if(file)say('範囲を確認して解析開始を押してください')
+  draw()
+}
+for(const id of ['zoom','panX','panY'])$(id).oninput=refreshFraming
+$('hearing').onclick=()=>{
+  $('zoom').value='1.5'
+  $('panX').value=50
+  $('panY').value=3
+  if(v.duration>15.39){$('start').value=9.54;$('length').value=5.8;seek(9.54)}
+  refreshFraming()
+}
+$('theater').onchange=draw
 function loadFile(f){
   if(!f||busy)return
   if(f.size>2**31)return say('2 GB 以下の動画を選んでください')
   file=f
+  $('zoom').value=1
+  $('panX').value=$('panY').value=50
+  $('panX').disabled=$('panY').disabled=true
   clearStrip();endPreview=null
   data=null
   eventList(null)
@@ -106,6 +130,7 @@ $('run').onclick=async()=>{
   const t=+$('start').value, len=+$('length').value
   if(!(t>=0&&t<v.duration&&len>0&&len<=180))return say('動画内の開始秒と180秒以内の長さを指定してください')
   busy=true
+  for(const id of ['zoom','panX','panY','hearing'])$(id).disabled=true
   $('run').disabled=$('save').disabled=true
   start=t
   duration=Math.min(len,v.duration-start)
@@ -133,7 +158,7 @@ $('run').onclick=async()=>{
         data.status=await analyzeMesh(v.src,start,duration,data.frames,(i,n)=>{
           if(i%5===0){say('顔解析 '+Math.floor(100*i/n)+'%');draw()}
           return !cancelled
-        })
+        },framing())
         if(cancelled)data.status='中止 ・ '+data.status
       }catch(error){
         console.error(error)
@@ -151,7 +176,10 @@ $('run').onclick=async()=>{
     refresh()
     thumbnails(start,start+duration)
   }catch(e){say('解析できません。音声付き MP4 を確認してください。'+e.message)}
-  finally{busy=false;$('run').disabled=false}
+  finally{
+    busy=false;$('run').disabled=$('zoom').disabled=$('hearing').disabled=false
+    $('panX').disabled=$('panY').disabled=framing().zoom===1
+  }
 }
 function refresh(){
   $('db').textContent=$('limit').value
@@ -196,12 +224,32 @@ function draw(){
   $('readout').textContent=gap?'静音  '+fmt(now-gap[0]):pitch?'F0  '+pitch+' Hz':'F0  —'
   if(frame && frame[3]!=null)$('readout').textContent+='\nIRIS  '+frame[3].toFixed(3)+' / '+frame[4].toFixed(3)
   if(frame && v.readyState>=2)eyeDetail(...context($('eyes')),v,frame)
-  if(frame && $('show').checked){
-    const scale=Math.min(ow/v.videoWidth,oh/v.videoHeight)
-    const fw=scale*v.videoWidth,fh=scale*v.videoHeight
+  const view=framing()
+  if(v.videoWidth && v.readyState>=2){
+    const area=region(v.videoWidth,v.videoHeight,view.zoom,view.x,view.y)
+    const scale=Math.min(ow/area.width,oh/area.height)
+    const fw=area.width*scale,fh=area.height*scale
+    o.save()
     o.translate((ow-fw)/2,(oh-fh)/2)
-    paintMesh(o,fw,fh,frame)
+    if(view.zoom>1){
+      o.fillStyle='#02070e';o.fillRect(-ow,-oh,ow*2,oh*2)
+      o.drawImage(v,area.x,area.y,area.width,area.height,0,0,fw,fh)
+    }
+    o.beginPath();o.rect(0,0,fw,fh);o.clip()
+    if($('theater').checked && frame){
+      const vignette=o.createRadialGradient(fw/2,fh/2,0,fw/2,fh/2,Math.max(fw,fh)*.65)
+      vignette.addColorStop(0,'#00152700');vignette.addColorStop(1,'#00111ee8')
+      o.fillStyle=vignette;o.fillRect(0,0,fw,fh)
+    }
+    if(frame && $('show').checked){
+      o.translate(-area.x*scale,-area.y*scale)
+      paintMesh(o,v.videoWidth*scale,v.videoHeight*scale,frame,v.currentTime)
+    }
+    o.restore()
   }
+  if(v.controls!==(view.zoom===1))v.controls=view.zoom===1
+  $('position').value=v.duration?v.currentTime/v.duration*1000:0
+  $('play').textContent=v.paused?'▶ 再生':'Ⅱ 停止'
   c.font='12px monospace'
   const ticks=w<600?4:10
   for(let j=0;j<=ticks;j++){
@@ -256,11 +304,13 @@ function draw(){
 }
 chart.onclick=e=>{if(data)seek(start+duration*Math.min(1,Math.max(0,(e.offsetX-left)/(chart.clientWidth-left-22))))}
 v.ontimeupdate=()=>{if(endPreview!=null&&v.currentTime>=endPreview){v.pause();endPreview=null}draw()}
-v.onseeked=draw
+$('position').oninput=()=>seek(v.duration*+$('position').value/1000)
+$('play').onclick=()=>{if(file){if(v.paused)v.play();else v.pause()}}
+v.onpause=v.onplay=v.onloadeddata=v.onseeked=draw
 let lastFrame=-1, videoCallback
 function followFrame(){
   const index=Math.round((v.currentTime-start)*EYE_HZ)
-  if(data?.mesh && index!==lastFrame){lastFrame=index;draw()}
+  if((data?.mesh||framing().zoom>1) && index!==lastFrame){lastFrame=index;draw()}
   if(!v.paused&&!v.ended)videoCallback=v.requestVideoFrameCallback(followFrame)
 }
 if(v.requestVideoFrameCallback)v.onplaying=()=>{

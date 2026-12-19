@@ -97,6 +97,10 @@ select{padding:6px}
 .focus .eyeBox{height:clamp(140px,17vw,240px)}
 .focus #scope{height:clamp(145px,15vw,210px)}
 @media(max-width:960px){.focus section{grid-template-columns:1fr}.focus .eyeBox{height:26vw}.focus #scope{height:32vw}}
+.target{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:7px 10px;background:#081823;border:1px solid #1b4155;margin-bottom:10px}
+.target b{color:#83edff}.target input[type=range]{width:98px}
+#position{flex:1;min-width:110px}
+.screen:after{content:"";position:absolute;inset:8px;pointer-events:none;background:linear-gradient(90deg,#55eaff 24px,transparent 24px) top left/100% 2px no-repeat,linear-gradient(270deg,#55eaff 24px,transparent 24px) bottom right/100% 2px no-repeat}
 </style>
 <header><strong><b>◈</b> SPECTER</strong>  /　OCULAR ANALYSIS　 02　<small>●　LOCAL VIDEO</small></header>
 <main>
@@ -107,6 +111,12 @@ select{padding:6px}
 <label><input type="checkbox" checked id="face"> 顔メッシュ・虹彩を解析</label>
 <button id="run" class="primary" disabled>▶ 解析開始</button>
 <button id="stop" hidden>顔解析を中止</button></div>
+<div class="target"><b>対象範囲</b>
+<select id="zoom"><option value="1">全体 ・ 中央優先</option><option value="1.5">1.5 ×</option><option value="2">2 ×</option><option value="2.5">2.5 ×</option><option value="3">3 ×</option></select>
+<label>左右 <input type="range" id="panX" value="50"></label>
+<label>上下 <input type="range" id="panY" value="50"></label>
+<button id="hearing">公聴会プリセット</button>
+<label><input id="theater" type="checkbox" checked> シネマ表示</label></div>
 <section>
 <div class="screen" id="drop">
 <div id="empty"><canvas id="model" width="620" height="520"></canvas><h2>動画をドロップ</h2>またはクリックしてファイルを選択</div>
@@ -122,7 +132,7 @@ select{padding:6px}
 <div class="blinkRow"><span>まばたき候補 <output id="blinkCount">—</output></span><div id="blinkList"></div></div>
 <h3>03　SIGNALS　<span>音声・顔の動き</span></h3><canvas id="chart"></canvas>
 </article></section>
-<div class="transport"><button id="stepPrev">◀ 40 ms</button><button id="stepNext">40 ms ▶</button>
+<div class="transport"><button id="play">▶ 再生</button><input type="range" min="0" max="1000" value="0" aria-label="再生位置" id="position"><button id="stepPrev">◀ 40 ms</button><button id="stepNext">40 ms ▶</button>
 <label>再生速度 <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option></select> ×</label>
 <span>軌跡は目の幅に対する変位。候補を押すと閉眼時に移動します。</span></div>
 <div class="system"><span id="status" role="status">動画を選択してください</span>　｜　顔解析時は jsDelivr・Google からモデル等を取得。映像は端末内で処理します。</div>
@@ -261,6 +271,64 @@ function eventList(events){
     $('blinkList').append(button)
   }
 }
+</script><script>'use strict'
+const lids=[[33,246,161,160,159,158,157,173,133,155,154,153,145,144,163,7],
+  [362,398,384,385,386,387,388,466,263,249,390,373,374,380,381,382]]
+function optics(c,p,w,h,frame,side,time,detail=false){
+  const id=side?473:468, color=side?'#ffb556':'#39edff'
+  const X=i=>p[2*i]*w,Y=i=>p[2*i+1]*h
+  c.save()
+  c.beginPath()
+  lids[side].forEach((i,j)=>j?c.lineTo(X(i),Y(i)):c.moveTo(X(i),Y(i)))
+  c.closePath()
+  c.lineWidth=detail?2:1.25;c.shadowBlur=6;c.shadowColor=color;c.strokeStyle=color;c.stroke()
+  c.fillStyle=color+'23';c.fill()
+  c.fillStyle='#efffff'
+  for(const i of lids[side])c.fillRect(X(i)-.9,Y(i)-.9,1.8,1.8)
+  if(frame[side?9:7]==null){c.restore();return}
+  const radius=Math.max(3,Math.hypot(X(id+1)-X(id+3),Y(id+1)-Y(id+3))/2)
+  c.translate(X(id),Y(id))
+  const arc=(r,a,b,width,hue)=>{
+    c.beginPath();c.arc(0,0,r,a,b);c.lineWidth=width;c.strokeStyle=hue;c.stroke()
+  }
+  const tau=2*Math.PI, outer=Math.max(detail?18:8,radius*1.24)
+  c.shadowBlur=8
+  arc(radius,0,tau,1.2,color)
+  arc(radius*.68,0,tau,.7,'#cfffffc0')
+  c.shadowBlur=0
+  c.fillStyle=color
+  for(let i=0;i<48;i++){
+    c.rotate(tau/48)
+    if(outer>16 || !(i%3))c.fillRect(outer+2,-.5,i%6?1.5:4,1)
+  }
+  for(let i=0;i<4;i++){
+    const a=i*tau/4+time*.45
+    arc(outer,a+.12,a+1.07,detail?2:1.4,color)
+    arc(outer+6,-a,-a+.36,1,'#e0ffff')
+  }
+  c.fillStyle='#fff';c.fillRect(-1,-1,2,2)
+  c.restore()
+}
+function region(w,h,zoom,x,y){
+  const height=h/zoom,width=zoom>1?Math.min(w/zoom,height):w
+  return {x:(w-width)*x,y:(h-height)*y,width,height}
+}
+function selectFace(faces,area,w,h){
+  let winner=null,score=Infinity
+  for(const face of faces){
+    if(face.length<478)continue
+    const center=face[1]
+    const d=Math.hypot(center.x-.5,center.y-.5)
+    const width=Math.abs(face[454].x-face[234].x)
+    const rank=d-.2*width
+    if(rank<score){
+      score=rank
+      winner=face.map(p=>({x:(area.x+p.x*area.width)/w,y:(area.y+p.y*area.height)/h}))
+    }
+  }
+  return winner
+}
+if(typeof module!=='undefined')module.exports={region,selectFace}
 </script><script>// Coordinates in image pixels, projected onto the eye corner axis and its normal.
 function eyeSignal(points, a, b, top, bottom, iris){
   const dx=points[b].x-points[a].x, dy=points[b].y-points[a].y
@@ -294,10 +362,10 @@ async function prepareMesh(){
   const wasm=await FilesetResolver.forVisionTasks(root+'/wasm')
   detector=await Face.createFromOptions(wasm,{
     baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'},
-    runningMode:'IMAGE',numFaces:2
+    runningMode:'IMAGE',numFaces:4
   })
 }
-function paintMesh(c,w,h,frame){
+function paintMesh(c,w,h,frame,time=0){
   const points=frame[2]
   function lines(list,color,width){
     c.strokeStyle=color;c.lineWidth=width;c.beginPath()
@@ -307,8 +375,14 @@ function paintMesh(c,w,h,frame){
     }
     c.stroke()
   }
-  lines(edges,'rgba(91,239,219,.28)',.55)
-  lines(contours,'#65ffe4',1.4)
+  const gradient=c.createLinearGradient(0,points[21]*h,0,points[305]*h)
+  gradient.addColorStop(0,'#51caff49')
+  gradient.addColorStop(.44,'#49ffe98a')
+  gradient.addColorStop(1,'#6fa2ff42')
+  lines(edges,gradient,.64)
+  c.fillStyle='#a8ffffbd'
+  for(let j=0;j<468;j+=3)c.fillRect(points[j*2]*w-.8,points[j*2+1]*h-.8,1.6,1.6)
+  lines(contours,'#91faff99',.9)
   const xs=[],ys=[]
   for(let i=0;i<468;i++){xs.push(points[2*i]*w);ys.push(points[2*i+1]*h)}
   const left=Math.min(...xs)-12,right=Math.max(...xs)+12,top=Math.min(...ys)-12,bottom=Math.max(...ys)+12
@@ -316,11 +390,7 @@ function paintMesh(c,w,h,frame){
   for(const x of [left,right])for(const y of [top,bottom]){
     c.beginPath();c.moveTo(x+(x===left?16:-16),y);c.lineTo(x,y);c.lineTo(x,y+(y===top?16:-16));c.stroke()
   }
-  for(const i of [468,473]){
-    if(frame[i===468?7:9]==null)continue
-    const x=points[2*i]*w,y=points[2*i+1]*h
-    c.fillStyle='#ffbf66';c.fillRect(x-5,y-1,10,2);c.fillRect(x-1,y-5,2,10)
-  }
+  for(const side of [0,1])optics(c,points,w,h,frame,side,time)
 }
 function waitFor(video,event,action){
   return new Promise((resolve,reject)=>{
@@ -335,22 +405,28 @@ function waitFor(video,event,action){
     action()
   })
 }
-async function analyzeMesh(url,start,duration,frames,progress){
+async function analyzeMesh(url,start,duration,frames,progress,settings){
   await prepareMesh()
   const source=document.createElement('video')
   source.muted=true
   source.playsInline=true
   try{
     await waitFor(source,'loadeddata',()=>{source.src=url;source.load()})
+    const w=source.videoWidth,h=source.videoHeight
+    const area=region(w,h,settings.zoom,settings.x,settings.y)
+    const crop=document.createElement('canvas')
+    crop.width=Math.round(area.width);crop.height=Math.round(area.height)
+    const ctx=crop.getContext('2d')
     const count=Math.ceil(duration*EYE_HZ)
     let found=0
     for(let i=0;i<count;i++){
       if(!progress(i,count))break
       const t=start+i/EYE_HZ
       if(t!==source.currentTime)await waitFor(source,'seeked',()=>{source.currentTime=t})
-      const results=detector.detect(source).faceLandmarks
-      if(results.length!==1)continue
-      const f=features(results[0],source.videoWidth,source.videoHeight)
+      ctx.drawImage(source,area.x,area.y,area.width,area.height,0,0,crop.width,crop.height)
+      const result=selectFace(detector.detect(crop).faceLandmarks,area,w,h)
+      if(!result)continue
+      const f=features(result,w,h)
       if(f){frames[i]=f;found++}
     }
     return '顔を計測したフレーム数 '+found+' / '+count
@@ -366,31 +442,16 @@ function eyeDetail(c,w,h,video,frame){
     const x=w*(.25+half*.5), y=h/2
     c.save()
     c.beginPath();c.rect(half*w/2+2,0,w/2-4,h);c.clip()
+    c.filter="contrast(1.22) saturate(.65)"
     c.drawImage(video,x-cx*scale,y-cy*scale,vw*scale,vh*scale)
-    c.fillStyle='#0a0f16dd';c.fillRect(half*w/2,0,103,21)
+    c.filter='none'
+    c.fillStyle='#011c3155'
+    for(let j=0;j<h;j+=4)c.fillRect(half*w/2,j,w/2,1)
+    c.fillStyle='#0a0f16dd' ;c.fillRect(half*w/2,0,103,21)
     c.fillStyle=half?'#ffb761':'#53eaff';c.font='12px monospace'
     c.fillText((half?'左目 ':'右目 ')+frame[openness].toFixed(3),half*w/2+9,15)
-    if(frame[half?9:7]!=null){
-      const px=x+(p[iris*2]*vw-cx)*scale,py=y+(p[iris*2+1]*vh-cy)*scale
-      const hue=half?'#ffb761':'#53eaff'
-      c.strokeStyle=hue;c.lineWidth=1.5
-      const outer=(iris+1)*2
-      const radius=Math.max(5,Math.hypot((p[outer]-p[iris*2])*vw,(p[outer+1]-p[iris*2+1])*vh)*scale)
-      c.shadowColor='#041524';c.shadowBlur=3
-      for(let j=0;j<4;j++){
-        const a=j*Math.PI/2
-        c.beginPath();c.arc(px,py,radius+5,a+.12,a+1.45);c.stroke()
-      }
-      c.beginPath()
-      for(let j=1;j<=4;j++){
-        const i=(iris+j)*2
-        const dx=x+(p[i]*vw-cx)*scale,dy=y+(p[i+1]*vh-cy)*scale
-        c.moveTo(dx-2,dy);c.lineTo(dx+2,dy);c.moveTo(dx,dy-2);c.lineTo(dx,dy+2)
-      }
-      c.stroke()
-      c.beginPath();c.arc(px,py,4,0,Math.PI*2);c.stroke()
-      c.fillStyle=hue;c.fillRect(px-1,py-1,2,2)
-    }
+    c.translate(x-cx*scale,y-cy*scale)
+    optics(c,p,vw*scale,vh*scale,frame,half,video.currentTime,true)
     c.restore()
   }
 }
@@ -434,10 +495,34 @@ $('file').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''}
 window.ondragover=e=>{e.preventDefault();$('drop').classList.add('over')}
 window.ondragleave=()=>$('drop').classList.remove('over')
 window.ondrop=e=>{e.preventDefault();window.ondragleave();loadFile(e.dataTransfer.files[0])}
+function framing(){
+  return {zoom:+$('zoom').value||1,x:+$('panX').value/100,y:+$('panY').value/100}
+}
+function refreshFraming(){
+  const view=framing()
+  const cropped=view.zoom>1
+  $('panX').disabled=$('panY').disabled=!cropped
+  if(data?.mesh)data=null
+  if(!data){gaps=[];eventList(null);$('save').disabled=true;$('pauses').replaceChildren()}
+  if(file)say('範囲を確認して解析開始を押してください')
+  draw()
+}
+for(const id of ['zoom','panX','panY'])$(id).oninput=refreshFraming
+$('hearing').onclick=()=>{
+  $('zoom').value='1.5'
+  $('panX').value=50
+  $('panY').value=3
+  if(v.duration>15.39){$('start').value=9.54;$('length').value=5.8;seek(9.54)}
+  refreshFraming()
+}
+$('theater').onchange=draw
 function loadFile(f){
   if(!f||busy)return
   if(f.size>2**31)return say('2 GB 以下の動画を選んでください')
   file=f
+  $('zoom').value=1
+  $('panX').value=$('panY').value=50
+  $('panX').disabled=$('panY').disabled=true
   clearStrip();endPreview=null
   data=null
   eventList(null)
@@ -502,6 +587,7 @@ $('run').onclick=async()=>{
   const t=+$('start').value, len=+$('length').value
   if(!(t>=0&&t<v.duration&&len>0&&len<=180))return say('動画内の開始秒と180秒以内の長さを指定してください')
   busy=true
+  for(const id of ['zoom','panX','panY','hearing'])$(id).disabled=true
   $('run').disabled=$('save').disabled=true
   start=t
   duration=Math.min(len,v.duration-start)
@@ -529,7 +615,7 @@ $('run').onclick=async()=>{
         data.status=await analyzeMesh(v.src,start,duration,data.frames,(i,n)=>{
           if(i%5===0){say('顔解析 '+Math.floor(100*i/n)+'%');draw()}
           return !cancelled
-        })
+        },framing())
         if(cancelled)data.status='中止 ・ '+data.status
       }catch(error){
         console.error(error)
@@ -547,7 +633,10 @@ $('run').onclick=async()=>{
     refresh()
     thumbnails(start,start+duration)
   }catch(e){say('解析できません。音声付き MP4 を確認してください。'+e.message)}
-  finally{busy=false;$('run').disabled=false}
+  finally{
+    busy=false;$('run').disabled=$('zoom').disabled=$('hearing').disabled=false
+    $('panX').disabled=$('panY').disabled=framing().zoom===1
+  }
 }
 function refresh(){
   $('db').textContent=$('limit').value
@@ -592,12 +681,32 @@ function draw(){
   $('readout').textContent=gap?'静音  '+fmt(now-gap[0]):pitch?'F0  '+pitch+' Hz':'F0  —'
   if(frame && frame[3]!=null)$('readout').textContent+='\nIRIS  '+frame[3].toFixed(3)+' / '+frame[4].toFixed(3)
   if(frame && v.readyState>=2)eyeDetail(...context($('eyes')),v,frame)
-  if(frame && $('show').checked){
-    const scale=Math.min(ow/v.videoWidth,oh/v.videoHeight)
-    const fw=scale*v.videoWidth,fh=scale*v.videoHeight
+  const view=framing()
+  if(v.videoWidth && v.readyState>=2){
+    const area=region(v.videoWidth,v.videoHeight,view.zoom,view.x,view.y)
+    const scale=Math.min(ow/area.width,oh/area.height)
+    const fw=area.width*scale,fh=area.height*scale
+    o.save()
     o.translate((ow-fw)/2,(oh-fh)/2)
-    paintMesh(o,fw,fh,frame)
+    if(view.zoom>1){
+      o.fillStyle='#02070e';o.fillRect(-ow,-oh,ow*2,oh*2)
+      o.drawImage(v,area.x,area.y,area.width,area.height,0,0,fw,fh)
+    }
+    o.beginPath();o.rect(0,0,fw,fh);o.clip()
+    if($('theater').checked && frame){
+      const vignette=o.createRadialGradient(fw/2,fh/2,0,fw/2,fh/2,Math.max(fw,fh)*.65)
+      vignette.addColorStop(0,'#00152700');vignette.addColorStop(1,'#00111ee8')
+      o.fillStyle=vignette;o.fillRect(0,0,fw,fh)
+    }
+    if(frame && $('show').checked){
+      o.translate(-area.x*scale,-area.y*scale)
+      paintMesh(o,v.videoWidth*scale,v.videoHeight*scale,frame,v.currentTime)
+    }
+    o.restore()
   }
+  if(v.controls!==(view.zoom===1))v.controls=view.zoom===1
+  $('position').value=v.duration?v.currentTime/v.duration*1000:0
+  $('play').textContent=v.paused?'▶ 再生':'Ⅱ 停止'
   c.font='12px monospace'
   const ticks=w<600?4:10
   for(let j=0;j<=ticks;j++){
@@ -652,11 +761,13 @@ function draw(){
 }
 chart.onclick=e=>{if(data)seek(start+duration*Math.min(1,Math.max(0,(e.offsetX-left)/(chart.clientWidth-left-22))))}
 v.ontimeupdate=()=>{if(endPreview!=null&&v.currentTime>=endPreview){v.pause();endPreview=null}draw()}
-v.onseeked=draw
+$('position').oninput=()=>seek(v.duration*+$('position').value/1000)
+$('play').onclick=()=>{if(file){if(v.paused)v.play();else v.pause()}}
+v.onpause=v.onplay=v.onloadeddata=v.onseeked=draw
 let lastFrame=-1, videoCallback
 function followFrame(){
   const index=Math.round((v.currentTime-start)*EYE_HZ)
-  if(data?.mesh && index!==lastFrame){lastFrame=index;draw()}
+  if((data?.mesh||framing().zoom>1) && index!==lastFrame){lastFrame=index;draw()}
   if(!v.paused&&!v.ended)videoCallback=v.requestVideoFrameCallback(followFrame)
 }
 if(v.requestVideoFrameCallback)v.onplaying=()=>{

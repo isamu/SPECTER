@@ -94,3 +94,7 @@ select{padding:6px}
 .focus .eyeBox{height:clamp(140px,17vw,240px)}
 .focus #scope{height:clamp(145px,15vw,210px)}
 @media(max-width:960px){.focus section{grid-template-columns:1fr}.focus .eyeBox{height:26vw}.focus #scope{height:32vw}}
+.target{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:7px 10px;background:#081823;border:1px solid #1b4155;margin-bottom:10px}
+.target b{color:#83edff}.target input[type=range]{width:98px}
+#position{flex:1;min-width:110px}
+.screen:after{content:"";position:absolute;inset:8px;pointer-events:none;background:linear-gradient(90deg,#55eaff 24px,transparent 24px) top left/100% 2px no-repeat,linear-gradient(270deg,#55eaff 24px,transparent 24px) bottom right/100% 2px no-repeat}

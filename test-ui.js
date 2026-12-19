@@ -2,7 +2,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
 const page=fs.readFileSync('SPECTER.html','utf8')
 const el=()=>({style:{},append(){},replaceChildren(){},setAttribute(){},
-  getContext(){return new Proxy({},{get:()=>()=>{}})},clientWidth:400,clientHeight:320,currentTime:0})
+  getContext(){return new Proxy({},{get:()=>()=>({addColorStop(){}})})},clientWidth:400,clientHeight:320,currentTime:0})
 const els=Object.fromEntries([...page.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],el()]))
 const ctx=vm.createContext({window:{},document:{getElementById:id=>els[id],querySelector:el,
   body:{classList:{toggle:()=>true}},createElement:el},devicePixelRatio:1})

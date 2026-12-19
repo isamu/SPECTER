@@ -11,6 +11,12 @@
 <label><input type="checkbox" checked id="face"> 顔メッシュ・虹彩を解析</label>
 <button id="run" class="primary" disabled>▶ 解析開始</button>
 <button id="stop" hidden>顔解析を中止</button></div>
+<div class="target"><b>対象範囲</b>
+<select id="zoom"><option value="1">全体 ・ 中央優先</option><option value="1.5">1.5 ×</option><option value="2">2 ×</option><option value="2.5">2.5 ×</option><option value="3">3 ×</option></select>
+<label>左右 <input type="range" id="panX" value="50"></label>
+<label>上下 <input type="range" id="panY" value="50"></label>
+<button id="hearing">公聴会プリセット</button>
+<label><input id="theater" type="checkbox" checked> シネマ表示</label></div>
 <section>
 <div class="screen" id="drop">
 <div id="empty"><canvas id="model" width="620" height="520"></canvas><h2>動画をドロップ</h2>またはクリックしてファイルを選択</div>
@@ -26,7 +32,7 @@
 <div class="blinkRow"><span>まばたき候補 <output id="blinkCount">—</output></span><div id="blinkList"></div></div>
 <h3>03　SIGNALS　<span>音声・顔の動き</span></h3><canvas id="chart"></canvas>
 </article></section>
-<div class="transport"><button id="stepPrev">◀ 40 ms</button><button id="stepNext">40 ms ▶</button>
+<div class="transport"><button id="play">▶ 再生</button><input type="range" min="0" max="1000" value="0" aria-label="再生位置" id="position"><button id="stepPrev">◀ 40 ms</button><button id="stepNext">40 ms ▶</button>
 <label>再生速度 <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option></select> ×</label>
 <span>軌跡は目の幅に対する変位。候補を押すと閉眼時に移動します。</span></div>
 <div class="system"><span id="status" role="status">動画を選択してください</span>　｜　顔解析時は jsDelivr・Google からモデル等を取得。映像は端末内で処理します。</div>
@@ -43,4 +49,4 @@
 <div id="pauses">解析すると候補が表示されます</div></article></div>
 <p>サンプル素材　<a target="_blank" rel="noopener" href="https://mixkit.co/free-stock-video/a-young-woman-in-a-dark-room-thinking-about-her-100118/">視線を上げる女性 ↗</a>　<a target="_blank" rel="noopener" href="https://mixkit.co/free-stock-video/bearded-announcer-close-up-2960/">話す男性 ↗</a>　各12秒 ・ Mixkitでダウンロード後に動画を選択</p>
 <p>音量・推定音高・目と口の開き・虹彩の相対位置（画面右と下が正）を表示します。虹彩の位置は注視先を示すものではありません。静音には環境音や録音条件も影響します。話者や発言の真偽、心理状態は判定しません。</p>
-</main><script src="sample.js"></script><script src="audio.js"></script><script src="ocular.js"></script><script src="mesh.js"></script><script src="ui.js"></script></html>
+</main><script src="sample.js"></script><script src="audio.js"></script><script src="ocular.js"></script><script src="optics.js"></script><script src="mesh.js"></script><script src="ui.js"></script></html>
