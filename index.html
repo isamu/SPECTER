@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SPECTER | 応答分析スタジオ</title>
+<link rel="stylesheet" href="style.css">
+<header><strong><b>◈</b> SPECTER</strong>  /　OCULAR ANALYSIS　 02　<small>●　LOCAL VIDEO</small></header>
+<main>
+<div class="bar"><button id="pick">＋ 動画を選択</button><input hidden id="file" type="file" accept="video/*">
+<span id="name">MP4 / MOV ・ 最大 2 GB</span><button id="demo">音声デモ</button></div>
+<div class="bar options"><label>開始秒 <input id="start" type="number" min="0" step="0.1" value="0"></label>
+<label>長さ <input id="length" type="number" min="1" max="180" value="60"> 秒</label>
+<label><input type="checkbox" checked id="face"> 顔メッシュ・虹彩を解析</label>
+<button id="run" class="primary" disabled>▶ 解析開始</button>
+<button id="stop" hidden>顔解析を中止</button></div>
+<section>
+<div class="screen" id="drop">
+<div id="empty"><canvas id="model" width="620" height="520"></canvas><h2>動画をドロップ</h2>またはクリックしてファイルを選択</div>
+<div class="hud"><span id="track">◇　FACE MESH</span><output id="clock">0.00 s</output></div>
+<div id="readout" hidden></div>
+<video hidden controls playsinline></video><canvas id="overlay"></canvas>
+</div>
+<article class="instruments">
+<div class="bar"><h3>01　IRIS　<span>両眼拡大</span></h3><label><input type="checkbox" checked id="show"> メッシュ</label><button id="focus" aria-pressed="false">目元を拡大</button></div>
+<div class="eyeBox"><div id="eyeMsg">両目の検出待ち</div><canvas id="eyes" hidden></canvas></div>
+<h3>02　TRACE　<span>虹彩の軌跡　直近 2 秒</span></h3>
+<canvas id="scope"></canvas>
+<div class="blinkRow"><span>まばたき候補 <output id="blinkCount">—</output></span><div id="blinkList"></div></div>
+<h3>03　SIGNALS　<span>音声・顔の動き</span></h3><canvas id="chart"></canvas>
+</article></section>
+<div class="transport"><button id="stepPrev">◀ 40 ms</button><button id="stepNext">40 ms ▶</button>
+<label>再生速度 <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option></select> ×</label>
+<span>軌跡は目の幅に対する変位。候補を押すと閉眼時に移動します。</span></div>
+<div class="system"><span id="status" role="status">動画を選択してください</span>　｜　顔解析時は jsDelivr・Google からモデル等を取得。映像は端末内で処理します。</div>
+<div id="strip"></div><div class="lower"><article class="times">
+<div class="bar"><h3>応答の計測</h3><button id="reset">クリア</button></div>
+<div id="markers"></div>
+<div class="stats"><div>最初の発声まで<strong id="first">—</strong></div><div>回答本体まで<strong id="answer">—</strong></div></div>
+<div class="bar"><button id="back">− 0.1 秒</button><button id="next">＋ 0.1 秒</button></div>
+</article>
+<article>
+<div class="bar"><h3>静音区間</h3><button id="save" disabled>CSV ↓</button></div>
+<label>静音しきい値 <input type="range" min="-65" max="-15" value="-40" id="limit"> <output id="db">−40</output> dBFS</label>
+<p>0.30 秒以上 ・ クリックで前後を再生</p>
+<div id="pauses">解析すると候補が表示されます</div></article></div>
+<p>サンプル素材　<a target="_blank" rel="noopener" href="https://mixkit.co/free-stock-video/a-young-woman-in-a-dark-room-thinking-about-her-100118/">視線を上げる女性 ↗</a>　<a target="_blank" rel="noopener" href="https://mixkit.co/free-stock-video/bearded-announcer-close-up-2960/">話す男性 ↗</a>　各12秒 ・ Mixkitでダウンロード後に動画を選択</p>
+<p>音量・推定音高・目と口の開き・虹彩の相対位置（画面右と下が正）を表示します。虹彩の位置は注視先を示すものではありません。静音には環境音や録音条件も影響します。話者や発言の真偽、心理状態は判定しません。</p>
+</main><script src="sample.js"></script><script src="audio.js"></script><script src="ocular.js"></script><script src="mesh.js"></script><script src="ui.js"></script></html>

@@ -1,0 +1,16 @@
+.DS_Store
+.yt-env/
+.yt-local/
+__pycache__/
+*.part*
+*.mp4
+!sample.mp4
+*.mkv
+*.webm
+*.mov
+*.m4a
+*.csv
+*.bundle
+Interval.html
+Download.command
+Push.command
